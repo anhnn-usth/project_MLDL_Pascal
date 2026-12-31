@@ -1,79 +1,78 @@
 # -*- coding: utf-8 -*-
 
-"""Procrustes analysis (bug-fixed version of lecturer's procrustes.py)."""
+""" Procrustes analysis """
 
 import numpy as np
+import skimage
 import skimage.transform
-
 
 def ComputeProcrustesAnalysis(X, Y):
     """
-    Procrustes analysis determines a linear similarity transformation
-    (translation, reflection/orthogonal rotation, and uniform scaling) of the
-    points in Y to best conform them to the points in target matrix X,
-    minimizing the sum of squared errors::
-
-        Z, tform = ComputeProcrustesAnalysis(X, Y)
-
-    :param X: (n_points, ndim) array of target coordinates.
-    :param Y: (n_points, my) array of input coordinates (my <= ndim).
+    Procrustes analysis determines a linear transformation (translation,
+    reflection, orthogonal rotation and scaling) of the points in Y to best
+    conform them to the points in matrix X, using the sum of squared errors
+    as the goodness of fit criterion::
+    
+        Z, [tform] = ComputeProcrustesAnalysis(X, Y)
+    
+    :param (X,Y): Matrices of target and input coordinates. they must have equal
+                  numbers of  points (rows), but Y may have fewer dimensions
+                  (columns) than X.
 
     :return: (Z, tform) tuple
-        - Z: (n_points, ndim) array of transformed Y coordinates aligned to X.
-        - tform: skimage.transform.AffineTransform mapping Y --> X.
+
+        - Z: (n_points, ndim) array: The matrix of transformed Y-values
+        
+        - tform: the affine transform matrix specifying the rotation, translation and scaling that maps Y --> X
+
     """
-    n, m = X.shape
-    ny, my = Y.shape
-    assert n == ny, f'Point count mismatch: {n} != {ny}'
+
+    n,m = X.shape
+    ny,my = Y.shape
+
+    # FIX: np.zeros(n, m-my) raised a TypeError, and missing dimensions are columns (axis=1), not rows
+    if my < m:
+        Y = np.concatenate((Y, np.zeros((n, m-my))), axis=1)
 
     muX = X.mean(0)
     muY = Y.mean(0)
 
     X0 = X - muX
     Y0 = Y - muY
+    
+    ssX = (X0**2.).sum()
+    ssY = (Y0**2.).sum()
 
-    ssX = (X0 ** 2.0).sum()
-    ssY = (Y0 ** 2.0).sum()
-
-    # Centered Frobenius norm
+    # centred Frobenius norm
     normX = np.sqrt(ssX)
     normY = np.sqrt(ssY)
 
-    # Scale to equal (unit) norm
+    # scale to equal (unit) norm
     X0 /= normX
     Y0 /= normY
 
-    # BUG FIX: np.zeros((n, m - my)) tuple shape and axis=1 (columns, not rows)
-    if my < m:
-        Y0 = np.concatenate((Y0, np.zeros((n, m - my))), axis=1)
-
-    # Optimum orthogonal matrix for Y
+    # optimum rotation matrix of Y
     A = np.dot(X0.T, Y0)
-    U, s, Vt = np.linalg.svd(A, full_matrices=False)
+    U,s,Vt = np.linalg.svd(A,full_matrices=False)
     V = Vt.T
     rotation = np.dot(V, U.T)
 
     traceTA = s.sum()
 
-    # Optimum scaling of Y
+    # optimum scaling of Y
     scale = traceTA * normX / normY
 
-    # Transformed coordinates
-    Z = normX * traceTA * np.dot(Y0, rotation) + muX
+    # transformed coords
+    Z = normX*traceTA*np.dot(Y0, rotation) + muX
 
-    # Affine transformation matrix mapping Y --> X
-    if my < m:
-        rotation = rotation[:my, :]
-    translation = muX - scale * np.dot(muY, rotation)
+    # transformation matrix
+    translation = muX - scale*np.dot(muY, rotation)
 
-    if m == 2 and my == 2:
-        affine_matrix = np.zeros((3, 3))
-        affine_matrix[0:2, 0:2] = np.transpose(rotation)
-        affine_matrix *= scale
-        affine_matrix[:2, 2:] = np.transpose(translation.reshape(1, -1))
-        affine_matrix[2, 2] = 1.0
-        tform = skimage.transform.AffineTransform(affine_matrix)
-    else:
-        tform = {'rotation': rotation, 'scale': scale, 'translation': translation}
+    affine_matrix = np.zeros((m+1,m+1))
+    affine_matrix[:m,:m] = np.transpose(rotation)
+    affine_matrix *= scale
+    affine_matrix[:m,m:] = np.transpose(translation.reshape(1,-1))
+    affine_matrix[m,m] = 1
 
-    return Z, tform
+    return Z, skimage.transform.AffineTransform(affine_matrix)
+
