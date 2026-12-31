@@ -1,308 +1,155 @@
-# Facial Expression & Gender Recognition: Active Appearance Models vs. Keras CNNs
+# Facial expression and gender recognition on Cohn-Kanade
 
-Project implementation for **USTH BC4.04b — Machine Learning & Deep Learning Applications** (Cohn-Kanade dataset), strictly following the course specification in `instruction_slides/` (Slides 60–65) using a **Conda** Python environment.
+We compare CNNs (Keras) with the baseline given by the lecturer, AAM + SVM, on two tasks:
 
-This repository preserves all original lecture data, papers, and source code untouched in `data_folder/`, provides bug-fixed standalone scripts and unit tests in `src/` and `tests/`, and implements reproducible end-to-end training and benchmarking pipelines for:
+- **emotion**: 7 classes, 902 faces (18 faces with an unused label are left out)
+- **gender**: 2 classes, 920 faces
 
-1. **Active Appearance Models (AAM) + Orange Data Mining / scikit-learn baselines** (Emotion, Subject, and Gender classification).
-2. **Keras 3 CNNs, Transfer Learning, and Multimodal Hybrid models** for 7-class **Facial Expression Recognition** (with texture resizing, class imbalance mitigation, and literature-inspired architectures).
-3. **Gender Recognition** on the 123 Cohn-Kanade subjects (comparing AAM+SVM against custom CNNs and ImageNet transfer learning under strict subject-disjoint evaluation).
+There are 123 people. The classifiers are always tested on people they were not trained on.
 
----
+## Install
 
-## 1. Course Requirements & Work Plan Mapping (`instruction_slides/`)
-
-| Course Phase (Slides 60–65) | Required Actions | Project Implementation |
-| --- | --- | --- |
-| **Days 1–2**: Setup, AAM Theory & Source Code Audit | Configure Python environment; read Cootes et al. (1998) & Edwards et al. (1998); inspect & fix bugs in lecturer code; describe all standalone scripts (`__name__ == '__main__'`); test Orange workflows (`cohn-kanade-organised-aam-emotion.ows`). | Conda env `usth-bc404b` (`environment.yml`); bug-fixed scripts in `src/`; unit tests in `tests/test_fixed_code.py`; automated Orange3 + scikit-learn runner `src/run_aam_baselines.py`. |
-| **Days 2–4**: Keras CNN Facial Expression Recognition | Inspect `cnn_emotion.py`; define an incremental workflow before full training; explore texture resizing, class imbalance, transfer learning, and literature-inspired CNN architectures; benchmark using identical evaluation metrics. | Bug-fixed standalone `src/cnn_emotion.py`; architectures in `src/cnn_architectures.py`; 4-suite benchmark in `src/run_cnn_emotion.py` (`results/cnn_emotion_results.json`). |
-| **Days 4–5**: Gender Recognition | Annotate subjects for gender and implement a gender recognition classifier benchmarked against the AAM+SVM baseline. | Verified 123-subject labels in `src/subject_genders.csv`; AAM+SVM gender baselines in `src/run_aam_baselines.py`; 3-suite CNN/Transfer Learning benchmark in `src/run_cnn_gender.py` (`results/cnn_gender_results.json`). |
-| **Benchmarking & Reporting** | Cite Cootes (1998) and research articles; describe method advantages; compare with identical evaluation metrics. | Shared metric suite in `src/dataset_utils.py` (`Accuracy`, `Balanced Accuracy`, `Macro F1`, `ROC-AUC`, confusion matrices); presentation skipped (plain LaTeX report deliverable). |
-
----
-
-## 2. Repository Structure
-
-```text
-.
-├── environment.yml                         # Exported Conda environment (usth-bc404b, Linux CUDA)
-├── instruction_slides/                     # Project requirement slides (Slides 60–65)
-├── data_folder/                            # Original lecture files (kept unmodified)
-│   ├── cohn-kanade-organised/              # 920 PNG images, 68-pt *_landmarks.txt, *_emotion.txt
-│   ├── for_usth_students_source_code/      # Original lecturer scripts, pyproject.toml, 3 Orange .ows files
-│   ├── cootes_edwards_taylor_1998_active_appearance_models.pdf
-│   └── edwards_cootes_taylor_1998_aam_face_recognition.pdf
-├── src/
-│   ├── procrustes.py                       # Bug-fixed Procrustes similarity alignment
-│   ├── shape.py                            # Bug-fixed Shape loader & standalone viewer
-│   ├── shape_list.py                       # Bug-fixed GPA ShapeList & standalone viewer
-│   ├── aam_base.py                         # Bug-fixed AAM base warping/rendering class
-│   ├── aam_pca.py                          # Bug-fixed PCA-based AAM (shape + texture sub-models)
-│   ├── aam_pca_train.py                    # Standalone AAM training CLI
-│   ├── aam_pca_test.py                     # Standalone AAM reconstruction/eigenmode CLI
-│   ├── aam_model_viewer.py                 # Bug-fixed PyQt6 interactive AAM viewer
-│   ├── aam_orange_data_builder.py          # Standalone Orange .tab exporter (with optional gender)
-│   ├── cnn_emotion.py                      # Bug-fixed standalone Keras CNN starter
-│   ├── subject_genders.csv                 # Verified gender labels for all 123 CK subjects
-│   ├── dataset_utils.py                    # Deterministic CK image/crop loader & shared metrics
-│   ├── cnn_architectures.py                # Scratch CNNs, Transfer Learning & Hybrid CNN+AAM models
-│   ├── run_aam_baselines.py                # Full AAM training + Orange3 + scikit-learn baselines
-│   ├── run_cnn_emotion.py                  # 4-suite Keras CNN facial expression benchmark
-│   └── run_cnn_gender.py                   # 3-suite Keras CNN gender recognition benchmark
-├── tests/
-│   └── test_fixed_code.py                  # Pytest suite verifying bug fixes in src/
-└── results/                                # Generated models (.pkl), .tab, .npz, and JSON metrics
-```
-
----
-
-## 3. Dataset Overview
-
-The dataset in `data_folder/cohn-kanade-organised/` contains **920 images** across **123 unique subjects** (593 recording sessions), each paired with 68 facial landmarks (`*_landmarks.txt`) and an emotion code (`*_emotion.txt`):
-
-- **Emotion Task (7 classes, `n = 902`)**:
-  - `0: Neutral` (593, 65.74%), `7: Surprise` (83, 9.20%), `5: Happiness` (69, 7.65%), `3: Disgust` (59, 6.54%), `1: Anger` (45, 4.99%), `6: Sadness` (28, 3.10%), `4: Fear` (25, 2.77%).
-  - Code `2` (*Contempt*, 18 samples) is mapped to `'???'` in the lecturer's code and excluded from the 7-class emotion task (matching the `Select Rows` filter in `cohn-kanade-organised-aam-emotion.ows`).
-- **Gender Task (2 classes, `n = 920`, 123 subjects)**:
-  - Subject-level annotations in `src/subject_genders.csv`: **85 Female (69.11%)** / **38 Male (30.89%)**.
-  - Image-level counts: **621 Female (67.50%)** / **299 Male (32.50%)**.
-
-> **Note:** `data_folder/cohn-kanade-organised/` is already extracted in this repository. If you ever need to reconstruct it from the split archives in `data_folder/`, run:
-> ```bash
-> cat data_folder/for_usth_students_data_reduced.zip.* > /tmp/ck_combined.zip
-> unzip /tmp/ck_combined.zip -d data_folder/
-> ```
-
----
-
-## 4. Environment Setup (Conda)
-
-Requires [Miniconda](https://docs.conda.io/en/latest/miniconda.html) or Anaconda. All commands below assume you are in the repository root directory.
-
-### Option A: Exact Reproduction on Linux x86_64 with NVIDIA GPU
-
-`environment.yml` captures the verified environment (Python 3.12.16, TensorFlow 2.22.1 with CUDA 12.9 / cuDNN 9.29, Keras 3.16.0, NumPy 2.5.5, OpenCV 5.1.0, scikit-learn 1.9.1, scikit-image 0.26.0, PyQt6 6.12.2, Orange3 3.41.0):
+Python 3.12 with [uv](https://docs.astral.sh/uv/):
 
 ```bash
-conda env create -f environment.yml
-conda activate usth-bc404b
+uv sync
 ```
 
-### Option B: Portable Fresh Conda Setup (Any Linux GPU/CPU, Windows, or macOS)
+On Linux with an NVIDIA GPU, `environment.yml` gives the same tools with conda.
 
-If `environment.yml` has platform-specific binary conflicts on another machine, create the Conda environment cleanly and install dependencies with `pip`:
+Download the course data from Moodle into `data_folder/` and unzip it. The images come in several parts:
 
 ```bash
-conda create -n usth-bc404b python=3.12 -y
-conda activate usth-bc404b
-
-# 1) Install TensorFlow (choose ONE of the following lines):
-pip install "tensorflow[and-cuda]~=2.18"   # Linux with NVIDIA GPU (recommended)
-# pip install "tensorflow~=2.18"           # CPU-only or macOS / Windows native
-
-# 2) Install remaining project dependencies (NOTE: pin numpy<2.6 for TensorFlow compatibility)
-pip install "numpy>=2.1,<2.6" "keras~=3.8" "scipy~=1.14" "pandas~=3.0" \
-    "matplotlib~=3.9" "opencv-python~=5.0" "scikit-image~=0.25" \
-    "scikit-learn~=1.6" "joblib~=1.4" "PyQt6~=6.8" "orange3~=3.38" \
-    "seaborn>=0.13" "pytest~=9.0"
+cd data_folder
+cat for_usth_students_data_reduced.zip.00* > data.zip && unzip data.zip
+unzip for_usth_students_source_code.zip -d for_usth_students_source_code
+cd ..
 ```
 
-> **Important NumPy Pin (`numpy<2.6`)**: NumPy 2.6.0 breaks TensorFlow 2.22 on import (`AttributeError: 'builtin_function_or_method' object has no attribute '_tf_api_names'`). Keep `numpy>=2.1,<2.6` (tested with `numpy==2.5.5`).
+The images must end up in `data_folder/cohn-kanade-organised/`.
 
-### Verify Installation & Bug-Fix Unit Tests
+## Run
 
 ```bash
-conda activate usth-bc404b
+# 1. Baseline: build the AAM, write its parameters to a table, then classify them with an SVM
+uv run python src/aam_pca_train.py data_folder/cohn-kanade-organised -O results/ck_aam_98.pkl
+uv run python src/aam_orange_data_builder.py results/ck_aam_98.pkl results/cohn-kanade-organised-aam.tab
+uv run python src/svm_baseline.py
 
-# Verify TensorFlow, Keras, Orange3, OpenCV, and GPU availability
-python -c "
-import tensorflow as tf, keras, cv2, sklearn, Orange
-print('TF:', tf.__version__, '| Keras:', keras.__version__, '| GPUs:', tf.config.list_physical_devices('GPU'))
-"
+# 2. CNN: check that it runs, then train on the 5 folds
+uv run python src/train_cnn.py emotion vgg --quick
+uv run python src/train_cnn.py emotion vgg                      # or simple, or mobilenet
+uv run python src/train_cnn.py emotion vgg --no_oversampling    # ignores class imbalance
+uv run python src/train_cnn.py gender vgg
 
-# Run unit tests verifying all bug fixes in src/
-pytest -v tests/test_fixed_code.py
+# 3. Demo on people the CNN has never seen
+uv run python src/demo.py emotion
+
+# Tests
+uv run pytest
 ```
 
-Expected result: `5 passed` (verifying `procrustes.py`, `shape.py`, `shape_list.py`, `aam_pca.py`, and `cnn_emotion.py`).
+Step 1 is needed on each machine before using the AAM scripts: the `.pkl` file stores the path of every image.
+`svm_baseline.py` only needs the `.tab` file, which is already in `results/`.
 
----
+## Scripts
 
-## 5. Step-by-Step Training & Execution Guide
+From the lecturer (bugs fixed):
 
-Execute the phases in order below. **Phase 1 (`run_aam_baselines.py`) must be completed before Phase 2 and Phase 3**, because `run_cnn_emotion.py` and `run_cnn_gender.py` load the cached AAM features and shape-normalized textures from `results/aam_warped_textures.npz`.
+| Script | What it does |
+|---|---|
+| `shape.py` | Shows a random face with its 68 landmarks |
+| `shape_list.py` | Shows the landmarks of all faces, before and after Procrustes alignment |
+| `aam_pca_train.py` | Builds the AAM: one PCA on the shapes, one PCA on the textures (98% of the variance) |
+| `aam_pca_test.py` | Shows the AAM components and a face rebuilt with all or only 3 of them |
+| `aam_model_viewer.py` | Window with sliders to change the AAM parameters and see the face change |
+| `aam_orange_data_builder.py` | Writes the AAM parameters of each face to a `.tab` file for Orange |
+| `cnn_emotion.py` | Lecturer's CNN example: one train/test split, training curves and confusion matrix |
 
-### Phase 1 (Days 1–2): Standalone AAM Scripts, Orange Workflows & Baseline Benchmark
+`procrustes.py`, `aam_base.py` and `aam_pca.py` are modules used by these scripts.
 
-#### 1.1 Run Standalone Lecturer Scripts (Bug-Fixed in `src/`)
+Written for the project:
 
-All standalone scripts (`__name__ == '__main__'`) from the course package have been audited and fixed in `src/` (see file headers for exact bug-fix details):
+| Script | What it does |
+|---|---|
+| `svm_baseline.py` | Linear SVM on the AAM parameters, for emotion and gender |
+| `train_cnn.py` | Trains and evaluates one CNN on one task |
+| `demo.py` | Shows predictions on faces of people the CNN has never seen |
+
+`evaluation.py` holds the folds and metrics shared by the SVM and the CNNs. `cnn_models.py` holds the three CNNs.
+
+The lecturer's scripts take the data folder or the AAM file as argument, for example:
 
 ```bash
-# 1. Inspect a random Cohn-Kanade face image and its 68 landmarks
-python src/shape.py data_folder/cohn-kanade-organised
-
-# 2. Run Generalized Procrustes Analysis (GPA) on a subset (e.g., 50 shapes) and display alignment
-python src/shape_list.py data_folder/cohn-kanade-organised -N 50
-
-# 3. Train a quick prototype AAM on 50 shapes (fast check before full dataset training)
-python src/aam_pca_train.py data_folder/cohn-kanade-organised -N 50 \
-    --n_components_shape 0.98 --n_components_texture 0.98 \
-    -O results/ck_aam_proto50.pkl
-
-# 4. Train the full 98%-variance AAM on all 920 shapes (omit -N)
-python src/aam_pca_train.py data_folder/cohn-kanade-organised \
-    --n_components_shape 0.98 --n_components_texture 0.98 \
-    -O results/ck_aam_98.pkl
-
-# 5. Visualize mean shape/texture, top 5 eigenmodes, and reconstructions
-#    (Add --save_dir results/aam_diag on headless servers without a display)
-python src/aam_pca_test.py results/ck_aam_98.pkl \
-    --input_dir data_folder/cohn-kanade-organised --n 6 --save_dir results/aam_diag
-
-# 6. Launch interactive PyQt6 AAM slider viewer (requires a GUI display)
-python src/aam_model_viewer.py results/ck_aam_98.pkl
-
-# 7. Export AAM shape & texture PCA parameters to Orange .tab format (with gender column)
-python src/aam_orange_data_builder.py results/ck_aam_98.pkl \
-    results/cohn-kanade-organised-aam.tab \
-    --gender_csv src/subject_genders.csv
+uv run python src/shape_list.py data_folder/cohn-kanade-organised
+uv run python src/aam_model_viewer.py results/ck_aam_98.pkl
+uv run python src/cnn_emotion.py data_folder/cohn-kanade-organised -O results/cnn_emotion -E 20
 ```
 
-#### 1.2 Run the Full AAM + Orange3 + scikit-learn Baseline Pipeline (Required)
+To try the classification in Orange, run `uv run orange-canvas`, open
+`data_folder/for_usth_students_source_code/cohn-kanade-organised-aam-emotion.ows` and load the `.tab` file.
 
-This single script trains the full 98%-variance AAM (`32` shape PCA + `155` texture PCA = `187` features, mean texture mask `262×266` with `55,562` active pixels), exports the Orange `.tab` file, caches AAM features and warped textures (`64×64` and `96×96`), programmatically reproduces all lecturer Orange3 workflows, and evaluates scikit-learn baselines under both **5-fold Stratified** and **5-fold Subject-Disjoint** cross-validation:
+In `results/`, `aam_baselines.json`, `cnn_emotion_results.json` and `aam_warped_textures.npz` come from an earlier version of the code.
 
-```bash
-python src/run_aam_baselines.py
-```
+## Results
 
-**Generated Artifacts**:
-- `results/ck_aam_98.pkl` — Serialized full AAM model (~68 MB, builds in ~1 min on CPU).
-- `results/cohn-kanade-organised-aam.tab` — Orange Data Mining table (`s00..s31`, `t00..t154`, `D#subject`, `D#emotion`, `D#gender`).
-- `results/aam_warped_textures.npz` — Cached shape/texture PCA vectors and shape-normalized warped face textures (`64×64`, `96×96`) required by Phase 2 & Phase 3.
-- `results/aam_baselines.json` — Complete Orange3 and scikit-learn metrics for Emotion, Subject, and Gender.
+5-fold cross-validation, same folds and same metrics for every model.
+Two thirds of the faces are Neutral, so accuracy alone is misleading: always answering Neutral already gives 65.7%.
+Balanced accuracy and macro F1 give the same importance to every class.
 
-#### 1.3 Optional: Interactive Orange Data Mining GUI Workflows
+**Emotion**
 
-To visually inspect the lecturer's provided `.ows` workflows in Orange Data Mining:
+| Model | Accuracy | Balanced accuracy | Macro F1 |
+|---|---:|---:|---:|
+| AAM + linear SVM (baseline) | 95.7% | 88.3% | 0.909 |
+| Simple CNN | 93.0% | 82.0% | 0.839 |
+| VGG-style CNN | 92.0% | 84.8% | 0.841 |
+| VGG-style CNN, no oversampling | 91.0% | 72.3% | 0.733 |
+| MobileNetV2 (transfer learning) | 90.5% | 76.2% | 0.763 |
 
-```bash
-orange-canvas data_folder/for_usth_students_source_code/cohn-kanade-organised-aam-emotion.ows
-# Also available:
-# orange-canvas data_folder/for_usth_students_source_code/cohn-kanade-organised-aam-emotion-balanced.ows
-# orange-canvas data_folder/for_usth_students_source_code/cohn-kanade-organised-aam-subject.ows
-```
+**Gender**
 
-In the Orange `File` widget, point the input file to `results/cohn-kanade-organised-aam.tab`.
+| Model | Accuracy | Balanced accuracy | Macro F1 |
+|---|---:|---:|---:|
+| AAM + linear SVM (baseline) | 87.0% | 83.7% | 0.847 |
+| Simple CNN | 86.6% | 83.5% | 0.844 |
+| VGG-style CNN | 85.2% | 84.5% | 0.836 |
+| MobileNetV2 (transfer learning) | 84.8% | 81.1% | 0.821 |
 
----
+- The SVM on AAM parameters stays the best model on emotion. On gender, the SVM and the simple CNN are almost equal.
+- Class imbalance: repeating the images of the rare emotions raises the macro F1 of the VGG-style CNN from 0.733 to 0.841.
+- Transfer learning does not help here: MobileNetV2 reaches 99% on the training faces but less than the small CNNs on new people.
+- The AAM needs the 68 landmarks of each face. The CNNs only need them to crop the face.
+- Each model was trained once per fold. Differences of one or two points are not significant with so few faces.
 
-### Phase 2 (Days 2–4): Facial Expression Recognition with Keras CNNs
+The AAM is built once on all the faces, test people included (without their labels), as in the lecturer's code.
+This may help the SVM a little. The CNNs never see the test people.
 
-#### 2.1 Incremental Prototyping Workflow (Fixed Starter `src/cnn_emotion.py`)
+## Bugs fixed in the lecturer's code
 
-Following Slide 63 (*"define a convenient workflow, don't run learning on all examples from the dataset until everything is set to work"*), first validate the standalone fixed Keras CNN starter on a single train/test split:
+Each fix is marked `# FIX` in the code. `aam_base.py`, `aam_pca.py`, `aam_pca_train.py` and `aam_pca_test.py` are unchanged.
 
-```bash
-# Subject-disjoint single-split verification (recommended; saves learning curves & confusion matrices)
-python src/cnn_emotion.py data_folder/cohn-kanade-organised \
-    -O results/cnn_starter_run \
-    -M cnn_face_emotion \
-    -E 40 \
-    --img_size 64 \
-    --subject_disjoint \
-    --save_figs
-```
+| File | Bug |
+|---|---|
+| `cnn_emotion.py` | `main()` used the abstract class, so the script stopped with `NotImplementedError` |
+| | The network was a single `Dense` layer on the image: its output did not match the labels |
+| | The augmentation layers were built but never used |
+| | `MinMaxScaler` was fitted on train and test images together (data leakage) |
+| | The random split put the same people in train and test |
+| | The augmentation moved the eyes or the mouth out of the image, so the network only predicted Neutral |
+| | Adadelta barely learns with the default learning rate of Keras 3 |
+| | The normalized confusion matrix was drawn with the colors of the raw counts |
+| | The output folder was not created; the confusion matrices were never displayed |
+| `procrustes.py` | Crash when Y has fewer dimensions than X; the docstring gave the transform in the wrong direction |
+| `shape.py` | Crash when a title is displayed; `frame_id` was never stored |
+| `shape_list.py` | `save()` crashed without a file name; `load()` accepted any type of object |
+| | Random sampling could pick the same face several times; file order depended on the machine |
+| `aam_orange_data_builder.py` | Crash with fewer than 16 faces; the figure was never displayed |
+| `aam_model_viewer.py` | The Reset button did nothing with PyQt6; the viewer could not be imported from another file |
 
-Omit `--subject_disjoint` to reproduce the stratified 70/30 split protocol, or increase `--img_size 96` to test higher texture resolution.
+## References
 
-#### 2.2 Full 4-Suite Facial Expression CNN & Transfer Learning Benchmark
-
-Run the complete benchmark (`n = 902`, 7 classes, 123 subjects):
-
-```bash
-python src/run_cnn_emotion.py
-```
-
-`src/run_cnn_emotion.py` automatically runs 4 structured experimental suites and writes checkpoints incrementally to `results/cnn_emotion_results.json` after each model completes:
-
-1. **Suite C — Architecture & Transfer Learning Benchmark (5-Fold Subject-Disjoint CV)** *(runs first; `Mini-Xception 96×96` and `VGG-FER CNN 96×96` results are reused in Suites A and B)*:
-   - Scratch CNNs: `SimpleCNN (64×64)`, `VGG-FER CNN (96×96)`, `Mini-Xception (96×96)` (Arriaga et al., 2017).
-   - Two-Stage ImageNet Transfer Learning (Stage 1 frozen head + Stage 2 top-layer fine-tuning with BatchNorm kept frozen): `MobileNetV2 (128×128)`, `VGG16 (128×128)`, `EfficientNetB0 (128×128)`.
-   - Multimodal Hybrid Fusion: `Hybrid: VGG16 + AAM Shape`, `Hybrid: MobileNetV2 + AAM Shape`.
-   - Zero-extra-cost Probability Ensembles & Late Fusion: `5-CNN Landmark-Free Ensemble`, `AAM-SVM + Best CNN`, `AAM-SVM + 5-CNN Ensemble`.
-2. **Suite A — Input Representation, Texture Resizing & Preprocessing Ablation (`Mini-Xception`, 5-Fold Subject-Disjoint CV)**:
-   - Compares `Tight Crop 64×64`, `Tight Crop 96×96`, `Tight Crop 128×128`, `Tight Crop + CLAHE 96×96`, `Face Margin Crop 96×96`, and `AAM Warped Texture 96×96`.
-3. **Suite B — Class Imbalance Mitigation Study (`VGG-FER CNN 96×96`, 5-Fold Subject-Disjoint CV)**:
-   - Compares `Unweighted (No Aug)`, `Unweighted + Aug`, `Undersample Neutral (16%) + Aug` (matching Orange balanced workflow), `Class Weights (Balanced) + Aug`, and `Oversample Minority + Smooth CW + Aug`.
-4. **Suite D — Stratified 5-Fold CV Benchmark**:
-   - Evaluates `Mini-Xception (96×96)`, `TL: MobileNetV2 (128×128)`, and `TL: VGG16 (128×128)` under frame-level Stratified 5-fold CV for direct comparison with the Orange AAM+SVM protocol.
-
----
-
-### Phase 3 (Days 4–5): Gender Recognition (AAM+SVM vs. Keras CNNs)
-
-The AAM+SVM gender baselines are already computed in Phase 1 (`results/aam_baselines.json`). Run the full Keras CNN & Transfer Learning gender benchmark (`n = 920`, 123 subjects, using `src/subject_genders.csv`):
-
-```bash
-python src/run_cnn_gender.py
-```
-
-`src/run_cnn_gender.py` runs 3 experimental suites and saves checkpoints incrementally to `results/cnn_gender_results.json`:
-
-1. **Suite G1 — Spatial Context Ablation (`TL: MobileNetV2`, 5-Fold Subject-Disjoint CV)**:
-   - Evaluates how much facial/head context drives gender cues: `AAM Warped Texture (96×96)`, `Tight Landmark Crop (96×96)`, `Face+Margin Crop (128×128)`, and `Head+Hair Context (128×128)`.
-2. **Suite G2a & G2b — Architecture & Transfer Learning Benchmark (5-Fold Subject-Disjoint CV with inner subject-disjoint validation)**:
-   - **G2a (Inner Face)**: `Mini-Xception`, `TL: MobileNetV2`, `TL: VGG16`, `TL: EfficientNetB0` (fair inner-face comparison against AAM).
-   - **G2b (Head+Hair Context)**: `SimpleCNN`, `Levi-Hassner CNN` (Levi & Hassner, 2015), `Mini-Xception`, `TL: MobileNetV2`, `TL: VGG16`, `TL: EfficientNetB0`, `3-CNN Transfer Ensemble`, plus `AAM+LinearSVM` ROC reference on identical folds.
-   - Reports both **image-level** metrics and **subject-level aggregated** metrics (averaging predicted probabilities per subject across all 123 subjects).
-3. **Suite G3 — Identity-Leakage Quantification (Stratified 5-Fold vs. Subject-Disjoint 5-Fold CV)**:
-   - Evaluates `Mini-Xception` and `TL: MobileNetV2` under frame-level Stratified CV to measure the artificial accuracy inflation caused when frames of the same person appear in both train and test splits.
-
----
-
-## 6. Evaluation Protocol & Verified Baseline Metrics
-
-To ensure fair comparison across Orange Data Mining, scikit-learn, and Keras CNNs (Slide 64), every experiment logs identical metrics (`Accuracy / CA`, `Balanced Accuracy`, `Macro F1`, `Weighted F1`, per-class precision/recall/F1, normalized confusion matrices, and `ROC-AUC` for binary gender). Because Cohn-Kanade has severe emotion imbalance (65.74% Neutral) and multiple frames per subject, **Subject-Disjoint 5-fold Cross-Validation (`StratifiedGroupKFold`)** together with **Balanced Accuracy** and **Macro F1** is the primary generalization benchmark.
-
-Reference baseline results produced by `python src/run_aam_baselines.py` (`results/aam_baselines.json`):
-
-| Task & Protocol | Model (AAM 187 features: 32 shape + 155 texture) | Accuracy / CA | Balanced Acc | Macro F1 | ROC-AUC |
-| --- | --- | ---: | ---: | ---: | ---: |
-| Emotion — Orange 2-Fold Stratified (`n=902`) | Orange Linear SVM (`C=1`) | 93.90% | — | 0.8575 | — |
-| Emotion — Orange 5-Fold Stratified (`n=902`) | Orange Linear SVM (`C=1`) | 95.90% | — | 0.8985 | — |
-| Emotion — Orange Balanced 2-Fold (`n=404`, 16% Neutral) | Orange Linear SVM (`C=1`) | 86.39% | — | 0.8349 | — |
-| Emotion — 5-Fold Stratified (`n=902`) | scikit-learn Linear SVM (`C=1`) | 95.68% | 86.51% | 0.8954 | — |
-| Emotion — **5-Fold Subject-Disjoint** (`n=902`) | scikit-learn Linear SVM (`C=1`) | 95.12% | 87.37% | 0.8967 | — |
-| Subject ID — Orange 2-Fold Stratified (`n=920`, 123 classes) | Orange Linear SVM (`C=1`) | 98.91% | — | 0.9843 | — |
-| Gender — 5-Fold Stratified (leaky, `n=920`) | scikit-learn Linear SVM (`C=1`) | 97.93% | 97.86% | 0.9766 | 0.9949 |
-| Gender — **5-Fold Subject-Disjoint** (`n=920`, 123 subjects) | scikit-learn Linear SVM (`C=1`) | 86.96% | 83.75% | 0.8469 | 0.9107 |
-
-Notice the **10.97 percentage-point drop** on Gender when switching from Stratified CV (97.93%) to Subject-Disjoint CV (86.96%), directly explained by the 98.91% Subject-ID classification accuracy of AAM features.
-
----
-
-## 7. Hardware, Runtime & Troubleshooting Notes
-
-- **GPU Acceleration**: A CUDA-capable NVIDIA GPU (8 GB+ VRAM recommended) accelerates `run_cnn_emotion.py` and `run_cnn_gender.py` dramatically (~15–25 minutes total on an RTX 4060 Laptop GPU vs. several hours on CPU). Both scripts automatically enable `tf.config.experimental.set_memory_growth`.
-- **First-Run ImageNet Weights Download**: `MobileNetV2`, `VGG16`, and `EfficientNetB0` download pretrained ImageNet weights into `~/.keras/models/` on first execution. Ensure internet access on the first run (or pre-cache `~/.keras/models/` before running offline).
-- **Headless Servers (No X11 / Display)**:
-  - Pass `--save_dir <dir>` to `src/aam_pca_test.py` and `--save_figs` to `src/cnn_emotion.py`.
-  - `src/run_aam_baselines.py`, `src/run_cnn_emotion.py`, and `src/run_cnn_gender.py` are fully headless.
-  - Only `src/shape.py`, `src/shape_list.py`, `src/aam_model_viewer.py`, and `orange-canvas` require a graphical display.
-- **Note on Re-running `run_cnn_emotion.py` / `run_cnn_gender.py`**: Both scripts save JSON checkpoints incrementally during a run, but start a fresh `results` dictionary when launched from the command line. Back up existing `results/cnn_*_results.json` files before re-running if you want to preserve prior runs.
-
----
-
-## 8. Key Literature References
-
-- **Cootes, T. F., Edwards, G. J., & Taylor, C. J. (1998).** *Active Appearance Models.* ECCV 1998 (in `data_folder/`).
-- **Edwards, G. J., Cootes, T. F., & Taylor, C. J. (1998).** *Face Recognition Using Active Appearance Models.* ECCV 1998 (in `data_folder/`).
-- **Lucey, P., Cohn, J. F., Kanade, T., Saragih, J., Ambadar, Z., & Matthews, I. (2010).** *The Extended Cohn-Kanade Dataset (CK+): A complete dataset for action unit and emotion-specified expression.* CVPRW 2010.
-- **Simonyan, K., & Zisserman, A. (2015).** *Very Deep Convolutional Networks for Large-Scale Image Recognition (VGG).* ICLR 2015.
-- **Levi, G., & Hassner, T. (2015).** *Age and Gender Classification Using Convolutional Neural Networks.* CVPRW 2015.
-- **Khorrami, P., Paine, T., & Huang, T. (2015).** *Do Deep Neural Networks Learn Facial Action Units?* ICCVW 2015.
-- **Arriaga, O., Valdenegro-Toro, M., & Plöger, P. (2017).** *Real-time Convolutional Neural Networks for Emotion and Gender Classification (Mini-Xception).* arXiv:1710.07557.
-- **Sandler, M., Howard, A., Zhu, M., Zhmoginov, A., & Chen, L.-C. (2018).** *MobileNetV2: Inverted Residuals and Linear Bottlenecks.* CVPR 2018.
-- **Tan, M., & Le, Q. V. (2019).** *EfficientNet: Rethinking Model Scaling for Convolutional Neural Networks.* ICML 2019.
+- T. F. Cootes, G. J. Edwards, C. J. Taylor. *Active Appearance Models*. ECCV 1998.
+- G. J. Edwards, T. F. Cootes, C. J. Taylor. *Face Recognition Using Active Appearance Models*. ECCV 1998.
+- K. Simonyan, A. Zisserman. *Very Deep Convolutional Networks for Large-Scale Image Recognition*. ICLR 2015.
+- M. Sandler et al. *MobileNetV2: Inverted Residuals and Linear Bottlenecks*. CVPR 2018.
