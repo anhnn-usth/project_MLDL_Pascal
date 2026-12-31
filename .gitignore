@@ -224,3 +224,13 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+# Dataset and lecturer files (288 MB, download from Moodle)
+data_folder/
+
+# Outputs of cnn_emotion.py
+results/cnn_emotion/
+
+# Trained models: only the ones used by demo.py are kept
+results/*.keras
+!results/emotion_vgg.keras
+!results/gender_vgg.keras
