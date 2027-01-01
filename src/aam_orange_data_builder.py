@@ -11,9 +11,13 @@ import sys
 import matplotlib.pyplot as plt
 
 from aam_pca import AamModel
+from cohn_kanade_gender_update import _g_ck_gender_dict, _g_ck_genders
 
 
-def load_gender_map(gender_csv):
+def load_gender_map(gender_csv=None):
+    """Load official Cohn-Kanade gender mapping from cohn_kanade_gender_update.py (or optional CSV)."""
+    if gender_csv is None:
+        return {int(sid): _g_ck_gender_dict[code] for sid, code in _g_ck_genders.items()}
     gender_map = {}
     with open(gender_csv, 'r', newline='') as f:
         for row in csv.DictReader(f):
@@ -61,7 +65,11 @@ def main(argv):
     parser.add_argument('in_model', help='input AAM model')
     parser.add_argument('out_datafile', help='output .tab data file')
     parser.add_argument('--input_dir', default=None, help='optional image directory if model moved')
-    parser.add_argument('--gender_csv', default=None, help='optional CSV mapping subject_id to gender')
+    parser.add_argument(
+        '--gender_csv', default=None,
+        help='optional CSV overriding official cohn_kanade_gender_update.py labels'
+    )
+    parser.add_argument('--no_gender', action='store_true', help='omit D#gender column from output .tab')
     parser.add_argument('--show_reconstruction', action='store_true', help='display sample reconstruction plot')
 
     if len(argv) == 1:
@@ -77,7 +85,7 @@ def main(argv):
     print(f'... out_datafile: "{out_datafile}"')
 
     model = AamModel.load(in_model, input_dir=args.input_dir)
-    gender_map = load_gender_map(args.gender_csv) if args.gender_csv else None
+    gender_map = None if args.no_gender else load_gender_map(args.gender_csv)
 
     if args.show_reconstruction and len(model) > 0:
         model.testReconstruction(min(15, len(model) - 1))

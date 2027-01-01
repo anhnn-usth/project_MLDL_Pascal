@@ -47,9 +47,9 @@ if SRC_DIR not in sys.path:
 
 from aam_orange_data_builder import AamCreateOrangeData, load_gender_map
 from aam_pca import AamModel
+from cohn_kanade_gender_update import _g_gender_labels
 
 DATA_DIR = os.path.join(ROOT_DIR, 'data_folder', 'cohn-kanade-organised')
-GENDER_CSV = os.path.join(SRC_DIR, 'subject_genders.csv')
 RESULTS_DIR = os.path.join(ROOT_DIR, 'results')
 os.makedirs(RESULTS_DIR, exist_ok=True)
 
@@ -194,7 +194,7 @@ def main():
 
     # Extract shape parameters, texture parameters, and shape-normalized textures for all 920 samples
     print('=== Step 2: Building Orange .tab dataset and caching AAM features & warped textures ===')
-    gender_map = load_gender_map(GENDER_CSV)
+    gender_map = load_gender_map()
     AamCreateOrangeData(model, tab_path, gender_map=gender_map)
 
     n_samples = len(model)
@@ -352,7 +352,7 @@ def main():
 
     # Gender recognition baselines (all 920 samples, 123 subjects)
     print('=== Step 5: AAM Gender Recognition Baselines (Stratified vs Subject-Disjoint) ===')
-    GENDER_LABELS = ['Female', 'Male']
+    GENDER_LABELS = list(_g_gender_labels)  # ['Male', 'Female'] matching cohn_kanade_gender_update.py
     feature_sets_gen = {
         'Shape only': X_shape,
         'Texture only': X_texture,
@@ -375,8 +375,8 @@ def main():
         for mname, fn in gender_models.items():
             if feat_name != 'Shape + Texture' and not mname.startswith('SVM'):
                 continue
-            r_skf = eval_cv_sklearn(Xf, genders_arr, subjects_arr, fn, skf5, GENDER_LABELS, binary_pos='Male')
-            r_sgkf = eval_cv_sklearn(Xf, genders_arr, subjects_arr, fn, sgkf5, GENDER_LABELS, binary_pos='Male')
+            r_skf = eval_cv_sklearn(Xf, genders_arr, subjects_arr, fn, skf5, GENDER_LABELS, binary_pos='Female')
+            r_sgkf = eval_cv_sklearn(Xf, genders_arr, subjects_arr, fn, sgkf5, GENDER_LABELS, binary_pos='Female')
             sklearn_gen['stratified_5fold'][feat_name][mname] = r_skf
             sklearn_gen['subject_disjoint_5fold'][feat_name][mname] = r_sgkf
             print(f"  [GEN] {feat_name:15s} | {mname:26s} | "

@@ -22,10 +22,15 @@ from sklearn.metrics import (
     roc_auc_score,
 )
 
+from cohn_kanade_gender_update import (
+    _g_ck_gender_dict,
+    _g_ck_genders,
+    _g_gender_labels,
+)
+
 SRC_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT_DIR = os.path.dirname(SRC_DIR)
 DATA_DIR = os.path.join(ROOT_DIR, 'data_folder', 'cohn-kanade-organised')
-GENDER_CSV = os.path.join(SRC_DIR, 'subject_genders.csv')
 RESULTS_DIR = os.path.join(ROOT_DIR, 'results')
 
 CK_EMOTION_DICT = {
@@ -40,11 +45,14 @@ CK_EMOTION_DICT = {
 }
 EMOTION_LABELS = ['Neutral', 'Anger', 'Disgust', 'Fear', 'Happiness', 'Sadness', 'Surprise']
 EMOTION_TO_IDX = {e: i for i, e in enumerate(EMOTION_LABELS)}
-GENDER_LABELS = ['Female', 'Male']
+GENDER_LABELS = list(_g_gender_labels)  # ['Male', 'Female'] matching {0: 'Male', 1: 'Female'}
 GENDER_TO_IDX = {g: i for i, g in enumerate(GENDER_LABELS)}
 
 
-def load_gender_map(csv_path=GENDER_CSV):
+def load_gender_map(csv_path=None):
+    """Load official Cohn-Kanade gender mapping from cohn_kanade_gender_update.py (or optional CSV)."""
+    if csv_path is None:
+        return {int(sid): _g_ck_gender_dict[code] for sid, code in _g_ck_genders.items()}
     gmap = {}
     with open(csv_path, 'r', newline='') as f:
         for row in csv.DictReader(f):
@@ -73,7 +81,7 @@ def load_ck_images(
     apply_clahe=False,
     filter_7_emotions=False,
     data_dir=DATA_DIR,
-    gender_csv=GENDER_CSV,
+    gender_csv=None,
 ):
     """
     Load all Cohn-Kanade images in deterministic sorted filename order (matching AAM/ShapeList).

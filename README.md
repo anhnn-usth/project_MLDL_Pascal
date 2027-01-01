@@ -16,7 +16,7 @@ This repository preserves all original lecture data, papers, and source code unt
 | --- | --- | --- |
 | **Days 1–2**: Setup, AAM Theory & Source Code Audit | Configure Python environment; read Cootes et al. (1998) & Edwards et al. (1998); inspect & fix bugs in lecturer code; describe all standalone scripts (`__name__ == '__main__'`); test Orange workflows (`cohn-kanade-organised-aam-emotion.ows`). | Conda env `usth-bc404b` (`environment.yml`); bug-fixed scripts in `src/`; unit tests in `tests/test_fixed_code.py`; automated Orange3 + scikit-learn runner `src/run_aam_baselines.py`. |
 | **Days 2–4**: Keras CNN Facial Expression Recognition | Inspect `cnn_emotion.py`; define an incremental workflow before full training; explore texture resizing, class imbalance, transfer learning, and literature-inspired CNN architectures; benchmark using identical evaluation metrics. | Bug-fixed standalone `src/cnn_emotion.py`; architectures in `src/cnn_architectures.py`; 4-suite benchmark in `src/run_cnn_emotion.py` (`results/cnn_emotion_results.json`). |
-| **Days 4–5**: Gender Recognition | Annotate subjects for gender and implement a gender recognition classifier benchmarked against the AAM+SVM baseline. | Verified 123-subject labels in `src/subject_genders.csv`; AAM+SVM gender baselines in `src/run_aam_baselines.py`; 3-suite CNN/Transfer Learning benchmark in `src/run_cnn_gender.py` (`results/cnn_gender_results.json`). |
+| **Days 4–5**: Gender Recognition | Annotate subjects for gender and implement a gender recognition classifier benchmarked against the AAM+SVM baseline. | Official 123-subject labels in `src/cohn_kanade_gender_update.py`; AAM+SVM gender baselines in `src/run_aam_baselines.py`; 3-suite CNN/Transfer Learning benchmark in `src/run_cnn_gender.py` (`results/cnn_gender_results.json`). |
 | **Benchmarking & Reporting** | Cite Cootes (1998) and research articles; describe method advantages; compare with identical evaluation metrics. | Shared metric suite in `src/dataset_utils.py` (`Accuracy`, `Balanced Accuracy`, `Macro F1`, `ROC-AUC`, confusion matrices); presentation skipped (plain LaTeX report deliverable). |
 
 ---
@@ -43,7 +43,8 @@ This repository preserves all original lecture data, papers, and source code unt
 │   ├── aam_model_viewer.py                 # Bug-fixed PyQt6 interactive AAM viewer
 │   ├── aam_orange_data_builder.py          # Standalone Orange .tab exporter (with optional gender)
 │   ├── cnn_emotion.py                      # Bug-fixed standalone Keras CNN starter
-│   ├── subject_genders.csv                 # Verified gender labels for all 123 CK subjects
+│   ├── cohn_kanade_gender_update.py        # Official gender labels for all 123 CK subjects (0: Male, 1: Female)
+│   ├── subject_genders.csv                 # CSV mirror of official gender labels (synced with cohn_kanade_gender_update.py)
 │   ├── dataset_utils.py                    # Deterministic CK image/crop loader & shared metrics
 │   ├── cnn_architectures.py                # Scratch CNNs, Transfer Learning & Hybrid CNN+AAM models
 │   ├── run_aam_baselines.py                # Full AAM training + Orange3 + scikit-learn baselines
@@ -64,10 +65,10 @@ The dataset in `data_folder/cohn-kanade-organised/` contains **920 images** acro
   - `0: Neutral` (593, 65.74%), `7: Surprise` (83, 9.20%), `5: Happiness` (69, 7.65%), `3: Disgust` (59, 6.54%), `1: Anger` (45, 4.99%), `6: Sadness` (28, 3.10%), `4: Fear` (25, 2.77%).
   - Code `2` (*Contempt*, 18 samples) is mapped to `'???'` in the lecturer's code and excluded from the 7-class emotion task (matching the `Select Rows` filter in `cohn-kanade-organised-aam-emotion.ows`).
 - **Gender Task (2 classes, `n = 920`, 123 subjects)**:
-  - Subject-level annotations in `src/subject_genders.csv`: **85 Female (69.11%)** / **38 Male (30.89%)**.
-  - Image-level counts: **621 Female (67.50%)** / **299 Male (32.50%)**.
+  - Official subject-level labels in `src/cohn_kanade_gender_update.py` (`0: Male`, `1: Female`): **84 Female (68.29%)** / **39 Male (31.71%)**.
+  - Image-level counts: **619 Female (67.28%)** / **301 Male (32.72%)**.
 
-> **Note:** `data_folder/cohn-kanade-organised/` is already extracted in this repository. If you ever need to reconstruct it from the split archives in `data_folder/`, run:
+> **Note:** If `data_folder/cohn-kanade-organised/` is not yet extracted, reconstruct it from the split archives in `data_folder/`:
 > ```bash
 > cat data_folder/for_usth_students_data_reduced.zip.* > /tmp/ck_combined.zip
 > unzip /tmp/ck_combined.zip -d data_folder/
@@ -163,10 +164,10 @@ python src/aam_pca_test.py results/ck_aam_98.pkl \
 # 6. Launch interactive PyQt6 AAM slider viewer (requires a GUI display)
 python src/aam_model_viewer.py results/ck_aam_98.pkl
 
-# 7. Export AAM shape & texture PCA parameters to Orange .tab format (with gender column)
+# 7. Export AAM shape & texture PCA parameters to Orange .tab format
+#    (includes D#gender from official src/cohn_kanade_gender_update.py by default)
 python src/aam_orange_data_builder.py results/ck_aam_98.pkl \
-    results/cohn-kanade-organised-aam.tab \
-    --gender_csv src/subject_genders.csv
+    results/cohn-kanade-organised-aam.tab
 ```
 
 #### 1.2 Run the Full AAM + Orange3 + scikit-learn Baseline Pipeline (Required)
@@ -243,7 +244,7 @@ python src/run_cnn_emotion.py
 
 ### Phase 3 (Days 4–5): Gender Recognition (AAM+SVM vs. Keras CNNs)
 
-The AAM+SVM gender baselines are already computed in Phase 1 (`results/aam_baselines.json`). Run the full Keras CNN & Transfer Learning gender benchmark (`n = 920`, 123 subjects, using `src/subject_genders.csv`):
+The AAM+SVM gender baselines are computed in Phase 1 (`results/aam_baselines.json`). Run the full Keras CNN & Transfer Learning gender benchmark (`n = 920`, 123 subjects, using official labels from `src/cohn_kanade_gender_update.py`):
 
 ```bash
 python src/run_cnn_gender.py

@@ -319,7 +319,10 @@ def main():
 
     y = d_head128['y_gender']
     groups = d_head128['subjects']
-    print(f'Loaded {len(y)} images: Female={int(np.sum(y==0))}, Male={int(np.sum(y==1))}, Subjects={len(np.unique(groups))}')
+    print(
+        f'Loaded {len(y)} images: {GENDER_LABELS[0]}={int(np.sum(y==0))}, '
+        f'{GENDER_LABELS[1]}={int(np.sum(y==1))}, Subjects={len(np.unique(groups))}'
+    )
 
     results = {
         'suite_G1_spatial_context': {},
