@@ -1,0 +1,19 @@
+{
+  "accuracy": 0.8445652173913043,
+  "balanced_accuracy": 0.820487980291865,
+  "macro_f1": 0.8224022138976073,
+  "labels": [
+    "Female",
+    "Male"
+  ],
+  "confusion_matrix": [
+    [
+      551,
+      68
+    ],
+    [
+      75,
+      226
+    ]
+  ]
+}
