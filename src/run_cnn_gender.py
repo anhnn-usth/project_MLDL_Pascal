@@ -9,6 +9,7 @@ Primary evaluation protocol: Strict 5-fold Subject-Disjoint StratifiedGroupKFold
 early stopping so models optimize genuine cross-subject generalization.
 """
 
+import argparse
 import gc
 import json
 import os
@@ -37,12 +38,14 @@ from cnn_architectures import (
     build_mini_xception,
     build_simple_cnn,
     build_transfer_model,
+    build_vgg_fer_cnn,
     unfreeze_top_layers,
 )
 from dataset_utils import (
     GENDER_LABELS,
     RESULTS_DIR,
     compute_metrics,
+    compute_subject_aggregated_metrics,
     load_ck_images,
 )
 
@@ -85,19 +88,6 @@ def make_gender_dataset(X_tr, y_tr, sw, batch_size=64, use_aug=True, seed=42):
     if use_aug:
         ds = ds.map(lambda x, y, w_: (aug_img(x), y, w_), num_parallel_calls=tf.data.AUTOTUNE)
     return ds.batch(batch_size).prefetch(tf.data.AUTOTUNE)
-
-
-def compute_subject_aggregated_metrics(y, probs, subjects):
-    uniq_s = np.unique(subjects)
-    s_true, s_prob = [], []
-    for sid in uniq_s:
-        mask = subjects == sid
-        s_true.append(int(y[mask][0]))
-        s_prob.append(float(np.mean(probs[mask])))
-    s_true = np.array(s_true)
-    s_prob = np.array(s_prob)
-    s_pred = (s_prob >= 0.5).astype(int)
-    return compute_metrics(s_true, s_pred, [0, 1], GENDER_LABELS, y_prob=s_prob, binary=True)
 
 
 def run_gender_cv(
@@ -163,6 +153,9 @@ def run_gender_cv(
             base = None
         elif model_type == 'levi_hassner':
             model = build_levi_hassner_cnn(input_shape, 2, use_aug=False)
+            base = None
+        elif model_type == 'vgg_fer':
+            model = build_vgg_fer_cnn(input_shape, 2, use_aug=False)
             base = None
         elif model_type == 'mini_xception':
             model = build_mini_xception(input_shape, 2, use_aug=False)
@@ -303,9 +296,32 @@ def save_json(results, out_path):
         json.dump(results, f, indent=2)
 
 
-def main():
+VGG_FER_NAME = 'VGG-FER CNN (Face 96x96)'
+
+
+def run_vgg_fer_only(out_path):
+    """Run only VGG-FER on the inner face and merge it into the results JSON."""
+    d = load_ck_images(img_size=96, crop_mode='tight', filter_7_emotions=False)
+    results = {}
+    if os.path.exists(out_path):
+        with open(out_path) as f:
+            results = json.load(f)
+    res, _ = run_gender_cv(
+        exp_name=VGG_FER_NAME, X=d['X'], y=d['y_gender'], groups=d['subjects'],
+        model_type='vgg_fer', cv_mode='subject_disjoint',
+    )
+    results.setdefault('suite_G2_inner_face_subj_disjoint', {})[VGG_FER_NAME] = res
+    save_json(results, out_path)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--vgg-fer-only', action='store_true', help='run only VGG-FER and merge it into the JSON')
+    args = parser.parse_args(argv)
     t_global = time.time()
     out_path = os.path.join(RESULTS_DIR, 'cnn_gender_results.json')
+    if args.vgg_fer_only:
+        return run_vgg_fer_only(out_path)
 
     print('=== Loading Cohn-Kanade datasets for Gender Recognition (n=920, 123 subjects) ===')
     d_tight96 = load_ck_images(img_size=96, crop_mode='tight', apply_clahe=False, filter_7_emotions=False)
@@ -352,6 +368,7 @@ def main():
     print('\n=== SUITE G2a: Inner-Face Architecture Benchmark (Face+Margin 128x128, 5F Subj-Disjoint) ===')
     for aname, X_in, mtype in [
         ('Mini-Xception (Face 96x96)', d_tight96['X'], 'mini_xception'),
+        (VGG_FER_NAME, d_tight96['X'], 'vgg_fer'),
         ('TL: MobileNetV2 (Face 128x128)', d_face128['X'], 'tl_mobilenetv2'),
         ('TL: VGG16 (Face 128x128)', d_face128['X'], 'tl_vgg16'),
         ('TL: EfficientNetB0 (Face 128x128)', d_face128['X'], 'tl_efficientnetb0'),

@@ -14,6 +14,7 @@ Suites:
   D. Stratified 5-Fold CV Benchmark (direct comparison with Orange AAM+SVM)
 """
 
+import argparse
 import gc
 import json
 import os
@@ -50,6 +51,7 @@ from dataset_utils import (
     RESULTS_DIR,
     compute_metrics,
     load_ck_images,
+    prepare_training_fold,
 )
 
 for gpu in tf.config.list_physical_devices('GPU'):
@@ -63,32 +65,6 @@ def set_seeds(seed=42):
     np.random.seed(seed)
     tf.random.set_seed(seed)
     keras.utils.set_random_seed(seed)
-
-
-def compute_class_weights(y, num_classes=7, alpha=1.0):
-    counts = np.bincount(y, minlength=num_classes).astype(np.float64)
-    total = float(len(y))
-    weights = {}
-    for c in range(num_classes):
-        weights[c] = float((total / (num_classes * counts[c])) ** alpha) if counts[c] > 0 else 1.0
-    mean_w = np.mean(list(weights.values()))
-    return {k: v / mean_w for k, v in weights.items()}
-
-
-def random_affine_cv2(img_hw1, rng):
-    """Fast OpenCV small rotation (+/- 8 deg), scale (+/- 6%), and shift (+/- 5%)."""
-    h, w = img_hw1.shape[:2]
-    angle = rng.uniform(-8.0, 8.0)
-    scale = rng.uniform(0.94, 1.06)
-    tx = rng.uniform(-0.05 * w, 0.05 * w)
-    ty = rng.uniform(-0.05 * h, 0.05 * h)
-    M = cv2.getRotationMatrix2D((w / 2.0, h / 2.0), angle, scale)
-    M[0, 2] += tx
-    M[1, 2] += ty
-    out = cv2.warpAffine(img_hw1[:, :, 0], M, (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT_101)
-    if rng.random() < 0.5:
-        out = out[:, ::-1]
-    return out[..., np.newaxis].astype(np.float32)
 
 
 def make_train_dataset(X_tr, y_tr_oh, batch_size=32, use_aug=True, sample_weights=None, S_tr=None, seed=42):
@@ -129,64 +105,6 @@ def make_train_dataset(X_tr, y_tr_oh, batch_size=32, use_aug=True, sample_weight
                 ds = ds.map(lambda x, y: (aug_img(x), y), num_parallel_calls=tf.data.AUTOTUNE)
 
     return ds.batch(batch_size).prefetch(tf.data.AUTOTUNE)
-
-
-def prepare_training_fold(X_full, y_full, tr_idx, imbalance_mode, use_aug, S_full=None, seed=42):
-    rng = np.random.default_rng(seed)
-    X_base = X_full[tr_idx]
-    y_base = y_full[tr_idx]
-    S_base = S_full[tr_idx] if S_full is not None else None
-    num_classes = len(EMOTION_LABELS)
-
-    if imbalance_mode == 'none':
-        X_out, y_out, S_out = X_base, y_base, S_base
-        sw = None
-    elif imbalance_mode == 'undersample_neutral':
-        idx_all = np.arange(len(y_base))
-        neut = idx_all[y_base == 0]
-        other = idx_all[y_base != 0]
-        n_pick = max(1, int(round(len(neut) * 0.16)))
-        picked = rng.choice(neut, size=n_pick, replace=False)
-        sel = np.concatenate([other, picked])
-        rng.shuffle(sel)
-        X_out, y_out = X_base[sel], y_base[sel]
-        S_out = S_base[sel] if S_base is not None else None
-        sw = None
-    elif imbalance_mode == 'class_weight_full':
-        X_out, y_out, S_out = X_base, y_base, S_base
-        cw = compute_class_weights(y_out, num_classes, alpha=1.0)
-        sw = np.array([cw[int(c)] for c in y_out], dtype=np.float32)
-    elif imbalance_mode == 'oversample_smooth':
-        X_list, y_list = [X_base], [y_base]
-        S_list = [S_base] if S_base is not None else None
-        idx_all = np.arange(len(y_base))
-        for c in range(1, num_classes):
-            c_idx = idx_all[y_base == c]
-            if len(c_idx) == 0:
-                continue
-            target = min(max(len(c_idx), 140), len(c_idx) * 5)
-            n_extra = target - len(c_idx)
-            if n_extra > 0:
-                chosen = rng.choice(c_idx, size=n_extra, replace=True)
-                if use_aug:
-                    X_extra = np.stack([random_affine_cv2(X_base[i], rng) for i in chosen], axis=0)
-                else:
-                    X_extra = X_base[chosen].copy()
-                X_list.append(X_extra)
-                y_list.append(y_base[chosen])
-                if S_list is not None:
-                    S_list.append(
-                        S_base[chosen] + rng.normal(0.0, 0.03, size=S_base[chosen].shape).astype(np.float32)
-                    )
-        X_out = np.concatenate(X_list, axis=0)
-        y_out = np.concatenate(y_list, axis=0)
-        S_out = np.concatenate(S_list, axis=0) if S_list is not None else None
-        cw = compute_class_weights(y_out, num_classes, alpha=0.35)
-        sw = np.array([cw[int(c)] for c in y_out], dtype=np.float32)
-    else:
-        raise ValueError(imbalance_mode)
-
-    return X_out, y_out, S_out, sw
 
 
 def predict_with_tta(model, X_input, is_multimodal=False):
@@ -413,7 +331,10 @@ def save_json(results, out_path):
         json.dump(results, f, indent=2)
 
 
-def main():
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--resume', action='store_true', help='keep the results JSON and run only what is missing')
+    args = parser.parse_args(argv)
     t_global = time.time()
     out_path = os.path.join(RESULTS_DIR, 'cnn_emotion_results.json')
 
@@ -444,6 +365,12 @@ def main():
         'suite_D_stratified_5fold': {},
     }
     oof_store = {}
+    if args.resume and os.path.exists(out_path):
+        with open(out_path) as f:
+            results.update(json.load(f))
+    # OOF probabilities are not saved, so Suite C can only be skipped once its ensembles exist.
+    suite_c = results['suite_C_architectures_subj_disjoint']
+    ensembles_done = 'Late Fusion: AAM-SVM + 5-CNN Ens' in suite_c
 
     # ------------------------------------------------------------------
     # SUITE C FIRST: Full Architecture & Transfer Learning Benchmark
@@ -461,6 +388,8 @@ def main():
         ('Hybrid: MobileNetV2 + AAM Shape', d_tight128['X'], 'hybrid_mobilenetv2_aam', X_aam_shape),
     ]
     for aname, X_in, mtype, S_in in arch_configs:
+        if ensembles_done and aname in suite_c:
+            continue
         res, probs = run_cv_experiment(
             exp_name=aname,
             X=X_in, y=y, groups=groups,
@@ -478,44 +407,45 @@ def main():
         oof_store[aname] = probs
         save_json(results, out_path)
 
-    # Ensembles & Late Fusion (zero extra GPU cost, computed from saved OOF probabilities!)
-    print('\n=== Computing Ensembles & Late Fusion (5F Subject-Disjoint) ===')
-    sgkf5 = StratifiedGroupKFold(n_splits=5)
-    aam_oof_probs = np.zeros((len(y), len(EMOTION_LABELS)), dtype=np.float32)
-    for tr_idx, te_idx in sgkf5.split(X_aam_all, y, groups):
-        svm = make_pipeline(StandardScaler(), SVC(kernel='linear', C=1.0, probability=True, random_state=42))
-        svm.fit(X_aam_all[tr_idx], y[tr_idx])
-        aam_oof_probs[te_idx] = svm.predict_proba(X_aam_all[te_idx])
+    if not ensembles_done:
+        # Ensembles & Late Fusion (zero extra GPU cost, computed from saved OOF probabilities!)
+        print('\n=== Computing Ensembles & Late Fusion (5F Subject-Disjoint) ===')
+        sgkf5 = StratifiedGroupKFold(n_splits=5)
+        aam_oof_probs = np.zeros((len(y), len(EMOTION_LABELS)), dtype=np.float32)
+        for tr_idx, te_idx in sgkf5.split(X_aam_all, y, groups):
+            svm = make_pipeline(StandardScaler(), SVC(kernel='linear', C=1.0, probability=True, random_state=42))
+            svm.fit(X_aam_all[tr_idx], y[tr_idx])
+            aam_oof_probs[te_idx] = svm.predict_proba(X_aam_all[te_idx])
 
-    # Landmark-free CNN Ensemble (Mini-Xception + VGG-FER + VGG16 + MobileNetV2 + EfficientNetB0)
-    ens_all_cnn = (
-        oof_store['Mini-Xception (96x96)']
-        + oof_store['VGG-FER CNN (96x96)']
-        + oof_store['TL: VGG16 (128x128)']
-        + oof_store['TL: MobileNetV2 (128x128)']
-        + oof_store['TL: EfficientNetB0 (128x128)']
-    ) / 5.0
-    res_ens_cnn = compute_metrics(y, np.argmax(ens_all_cnn, axis=1), list(range(7)), EMOTION_LABELS)
-    res_ens_cnn['note'] = 'Landmark-free 5-CNN Ensemble (Mini-Xception + VGG-FER + VGG16 + MobileNetV2 + EfficientNetB0)'
-    results['suite_C_architectures_subj_disjoint']['Ensemble: 5-CNN (No Landmarks)'] = res_ens_cnn
-    print(f'  [Ensemble: 5-CNN (No Landmarks)        ] Acc={res_ens_cnn["accuracy"]*100:6.2f}% | BAcc={res_ens_cnn["balanced_accuracy"]*100:6.2f}% | MacroF1={res_ens_cnn["macro_f1"]:.4f}')
+        # Landmark-free CNN Ensemble (Mini-Xception + VGG-FER + VGG16 + MobileNetV2 + EfficientNetB0)
+        ens_all_cnn = (
+            oof_store['Mini-Xception (96x96)']
+            + oof_store['VGG-FER CNN (96x96)']
+            + oof_store['TL: VGG16 (128x128)']
+            + oof_store['TL: MobileNetV2 (128x128)']
+            + oof_store['TL: EfficientNetB0 (128x128)']
+        ) / 5.0
+        res_ens_cnn = compute_metrics(y, np.argmax(ens_all_cnn, axis=1), list(range(7)), EMOTION_LABELS)
+        res_ens_cnn['note'] = 'Landmark-free 5-CNN Ensemble (Mini-Xception + VGG-FER + VGG16 + MobileNetV2 + EfficientNetB0)'
+        results['suite_C_architectures_subj_disjoint']['Ensemble: 5-CNN (No Landmarks)'] = res_ens_cnn
+        print(f'  [Ensemble: 5-CNN (No Landmarks)        ] Acc={res_ens_cnn["accuracy"]*100:6.2f}% | BAcc={res_ens_cnn["balanced_accuracy"]*100:6.2f}% | MacroF1={res_ens_cnn["macro_f1"]:.4f}')
 
-    tl_keys = ['TL: VGG16 (128x128)', 'TL: MobileNetV2 (128x128)', 'TL: EfficientNetB0 (128x128)', 'Mini-Xception (96x96)']
-    best_cnn_key = max(tl_keys, key=lambda k: results['suite_C_architectures_subj_disjoint'][k]['macro_f1'])
-    best_cnn_probs = oof_store[best_cnn_key]
+        tl_keys = ['TL: VGG16 (128x128)', 'TL: MobileNetV2 (128x128)', 'TL: EfficientNetB0 (128x128)', 'Mini-Xception (96x96)']
+        best_cnn_key = max(tl_keys, key=lambda k: results['suite_C_architectures_subj_disjoint'][k]['macro_f1'])
+        best_cnn_probs = oof_store[best_cnn_key]
 
-    fused_best = 0.5 * aam_oof_probs + 0.5 * best_cnn_probs
-    res_fused = compute_metrics(y, np.argmax(fused_best, axis=1), list(range(7)), EMOTION_LABELS)
-    res_fused['note'] = f'50/50 probability fusion of AAM+LinearSVM and {best_cnn_key}'
-    results['suite_C_architectures_subj_disjoint']['Late Fusion: AAM-SVM + Best CNN'] = res_fused
-    print(f'  [Late Fusion: AAM-SVM + Best CNN       ] Acc={res_fused["accuracy"]*100:6.2f}% | BAcc={res_fused["balanced_accuracy"]*100:6.2f}% | MacroF1={res_fused["macro_f1"]:.4f}')
+        fused_best = 0.5 * aam_oof_probs + 0.5 * best_cnn_probs
+        res_fused = compute_metrics(y, np.argmax(fused_best, axis=1), list(range(7)), EMOTION_LABELS)
+        res_fused['note'] = f'50/50 probability fusion of AAM+LinearSVM and {best_cnn_key}'
+        results['suite_C_architectures_subj_disjoint']['Late Fusion: AAM-SVM + Best CNN'] = res_fused
+        print(f'  [Late Fusion: AAM-SVM + Best CNN       ] Acc={res_fused["accuracy"]*100:6.2f}% | BAcc={res_fused["balanced_accuracy"]*100:6.2f}% | MacroF1={res_fused["macro_f1"]:.4f}')
 
-    fused_ens = 0.45 * aam_oof_probs + 0.55 * ens_all_cnn
-    res_fused_ens = compute_metrics(y, np.argmax(fused_ens, axis=1), list(range(7)), EMOTION_LABELS)
-    res_fused_ens['note'] = '45/55 probability fusion of AAM+LinearSVM and 5-CNN Ensemble'
-    results['suite_C_architectures_subj_disjoint']['Late Fusion: AAM-SVM + 5-CNN Ens'] = res_fused_ens
-    print(f'  [Late Fusion: AAM-SVM + 5-CNN Ens      ] Acc={res_fused_ens["accuracy"]*100:6.2f}% | BAcc={res_fused_ens["balanced_accuracy"]*100:6.2f}% | MacroF1={res_fused_ens["macro_f1"]:.4f}')
-    save_json(results, out_path)
+        fused_ens = 0.45 * aam_oof_probs + 0.55 * ens_all_cnn
+        res_fused_ens = compute_metrics(y, np.argmax(fused_ens, axis=1), list(range(7)), EMOTION_LABELS)
+        res_fused_ens['note'] = '45/55 probability fusion of AAM+LinearSVM and 5-CNN Ensemble'
+        results['suite_C_architectures_subj_disjoint']['Late Fusion: AAM-SVM + 5-CNN Ens'] = res_fused_ens
+        print(f'  [Late Fusion: AAM-SVM + 5-CNN Ens      ] Acc={res_fused_ens["accuracy"]*100:6.2f}% | BAcc={res_fused_ens["balanced_accuracy"]*100:6.2f}% | MacroF1={res_fused_ens["macro_f1"]:.4f}')
+        save_json(results, out_path)
 
     # ------------------------------------------------------------------
     # SUITE A: Input Representation, Resolution & Preprocessing Ablation
@@ -529,6 +459,8 @@ def main():
         ('Face Margin Crop 96x96', d_marg96['X']),
         ('AAM Warped Texture 96x96', X_warped96),
     ]:
+        if rname in results['suite_A_representation']:
+            continue
         res, _ = run_cv_experiment(
             exp_name=f'Rep: {rname}',
             X=X_rep, y=y, groups=groups,
@@ -552,6 +484,8 @@ def main():
         ('Undersample Neutral (16%) + Aug', 'undersample_neutral', True),
         ('Class Weights (Balanced) + Aug', 'class_weight_full', True),
     ]:
+        if iname in results['suite_B_imbalance']:
+            continue
         res, _ = run_cv_experiment(
             exp_name=f'Imb: {iname}',
             X=d_tight96['X'], y=y, groups=groups,
@@ -573,6 +507,8 @@ def main():
         ('TL: MobileNetV2 (128x128)', d_tight128['X'], 'tl_mobilenetv2'),
         ('TL: VGG16 (128x128)', d_tight128['X'], 'tl_vgg16'),
     ]:
+        if aname in results['suite_D_stratified_5fold']:
+            continue
         res, _ = run_cv_experiment(
             exp_name=f'Strat5F: {aname}',
             X=X_in, y=y, groups=groups,

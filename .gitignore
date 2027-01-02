@@ -224,5 +224,14 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
-
+# Cohn-Kanade data: licence forbids redistribution
 data_folder/
+Data folder*.zip
+
+# Downloaded weights and third-party clones (no licence to redistribute)
+third_party/
+
+# Derived from Cohn-Kanade images (licence forbids redistribution); rebuild with src/run_aam_baselines.py
+results/*.npz
+results/*.pkl
+results/*.tab
